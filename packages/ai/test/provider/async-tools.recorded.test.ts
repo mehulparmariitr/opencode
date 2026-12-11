@@ -220,5 +220,3 @@ describe.each(providers)("async tools recorded: $name", (provider) => {
     }),
   )
 })
-
-export type { ToolResultPart }
