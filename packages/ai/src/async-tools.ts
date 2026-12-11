@@ -3,6 +3,7 @@ import { httpApi } from "./api-internal.js"
 // tool message. A route whose protocol and model both take that sends it as is. Every other route gets the history an
 // ordinary call would have left, so switching models mid-session keeps the history valid.
 import {
+  AssistantMessage,
   SystemMessage,
   ToolDefinition,
   ToolMessage,
@@ -49,8 +50,18 @@ const foldResults = (messages: ReadonlyArray<Message>): ReadonlyArray<Message> =
   }
   if (running.size === 0) return messages
   const placed = new Set<string>()
-  return messages.flatMap((message): ReadonlyArray<Message> => {
-    if (message.role !== "tool") return [message]
+  // A tool message left empty may have separated two assistant messages, which join so roles still alternate.
+  let dropped = false
+  return messages.reduce<Message[]>((folded, message) => {
+    const previous = folded.at(-1)
+    if (message.role === "assistant" && dropped && previous?.role === "assistant")
+      folded[folded.length - 1] = new AssistantMessage({
+        ...previous,
+        content: [...previous.content, ...message.content],
+      })
+    else if (message.role !== "tool") folded.push(message)
+    dropped = false
+    if (message.role !== "tool") return folded
     const content = message.content.flatMap((part) => {
       if (!running.has(part.id)) return [part]
       if (placed.has(part.id)) return []
@@ -58,8 +69,10 @@ const foldResults = (messages: ReadonlyArray<Message>): ReadonlyArray<Message> =
       const { running: _, ...result } = finals.get(part.id) ?? part
       return [result]
     })
-    return content.length === 0 ? [] : [new ToolMessage({ ...message, content })]
-  })
+    if (content.length === 0) dropped = true
+    else folded.push(new ToolMessage({ ...message, content }))
+    return folded
+  }, [])
 }
 
 const hasAsync = (tools: ReadonlyArray<ToolEntry>): boolean =>

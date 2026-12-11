@@ -177,6 +177,41 @@ describe("async tools", () => {
     }),
   )
 
+  it.effect("marks a running call from another provider async on OpenAI Responses", () =>
+    Effect.gen(function* () {
+      const messages = [
+        weatherMessages[0],
+        Message.assistant([ToolCallPart.make({ id: "toolu_01", name: "get_weather", input: { city: "Paris" } })]),
+        Message.tool({ id: "toolu_01", name: "get_weather", result: "Started.", resultType: "text", running: true }),
+      ]
+      const prepared = yield* compileRequest(ai.request({ model: openai(true), tools: [getWeather], messages }))
+      const body = wire(prepared.body) as { input: unknown[] }
+
+      expect(body.input.slice(1)).toEqual([expect.objectContaining({ call_id: "toolu_01", async: true })])
+    }),
+  )
+
+  it.effect("joins the assistant messages a folded late result separated", () =>
+    Effect.gen(function* () {
+      const messages = [
+        Message.user("Check the weather for Paris. Meanwhile, list three essentials for any city trip."),
+        Message.assistant([ToolCallPart.make({ id: "toolu_01", name: "get_weather", input: { city: "Paris" } })]),
+        Message.tool({ id: "toolu_01", name: "get_weather", result: "Started.", resultType: "text", running: true }),
+        Message.assistant("Passport, charger, comfortable shoes."),
+        Message.tool({ id: "toolu_01", name: "get_weather", result: "22°C and clear", resultType: "text" }),
+        Message.assistant("Paris is 22°C and clear."),
+      ]
+      const prepared = yield* compileRequest(ai.request({ model: anthropic(false), tools: [getWeather], messages }))
+      const body = wire(prepared.body) as { messages: Array<{ role: string; content: unknown }> }
+
+      expect(body.messages.map((message) => message.role)).toEqual(["user", "assistant", "user", "assistant"])
+      expect(body.messages[3].content).toEqual([
+        { type: "text", text: "Passport, charger, comfortable shoes." },
+        expect.objectContaining({ type: "text", text: "Paris is 22°C and clear." }),
+      ])
+    }),
+  )
+
   it.effect("keeps the async flag of a streamed OpenAI call for replay", () =>
     Effect.gen(function* () {
       const item = {

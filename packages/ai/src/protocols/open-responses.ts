@@ -496,17 +496,18 @@ const itemID = (native: NativeMetadata | undefined, metadataKey: string) => {
 }
 
 // A call replays as the type its tool is declared with now; the item id only survives when that type is unchanged.
-// An async call keeps its `async` flag, which lets its output arrive in a later request.
+// An async call keeps its `async` flag, which lets its output arrive in a later request: one the response marked, or
+// one with a running result, such as a call another provider made.
 const lowerToolCall = (
   part: ToolCallPart,
   metadataKey: string,
   custom: OpenAIFreeform.Custom | undefined,
-  asyncTools: boolean,
+  async: boolean,
 ): InputItem => {
   const id = OpenAIFreeform.keepsItemID(part.native, metadataKey, custom !== undefined)
     ? itemID(part.native, metadataKey)
     : undefined
-  const async = asyncTools && part.native?.[metadataKey]?.async === true ? { async: true as const } : {}
+  const flag = async ? { async: true as const } : {}
   if (custom)
     return {
       type: "custom_tool_call",
@@ -515,7 +516,7 @@ const lowerToolCall = (
       name: part.name,
       input: OpenAIFreeform.toRaw(custom, part.input, part.native?.[metadataKey]?.header),
       status: "completed",
-      ...async,
+      ...flag,
     }
   return {
     type: "function_call",
@@ -526,7 +527,7 @@ const lowerToolCall = (
     arguments: ProviderShared.encodeJson(part.input === undefined ? {} : part.input),
     // Responses returns calls as completed; replaying them the same way keeps continuation prefixes matching.
     status: "completed",
-    ...async,
+    ...flag,
   }
 }
 
@@ -623,6 +624,11 @@ export const lowerMessages = Effect.fnUntraced(function* (request: LLMRequest, a
   const custom = OpenAIFreeform.tools(request)
   const pendingCommentaryRejected = rejectsPendingCommentary(request)
   const asyncTools = asyncToolsEnabled(request)
+  const running = new Set(
+    request.messages.flatMap((message) =>
+      message.role === "tool" ? message.content.flatMap((part) => (part.running ? [part.id] : [])) : [],
+    ),
+  )
   const customTool = (part: ToolCallPart | ToolResultPart) =>
     part.namespace === undefined ? custom.get(part.name) : undefined
 
@@ -725,7 +731,14 @@ export const lowerMessages = Effect.fnUntraced(function* (request: LLMRequest, a
         if (part.type === "tool-call") {
           flushText()
           if (part.providerExecuted === true) continue
-          input.push(lowerToolCall(part, key, customTool(part), asyncTools))
+          input.push(
+            lowerToolCall(
+              part,
+              key,
+              customTool(part),
+              asyncTools && (part.native?.[key]?.async === true || running.has(part.id)),
+            ),
+          )
           calledTool = true
           continue
         }
