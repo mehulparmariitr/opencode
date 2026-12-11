@@ -28870,6 +28870,9 @@
           "model": {
             "$ref": "#/components/schemas/Model.Ref"
           },
+          "credentialID": {
+            "$ref": "#/components/schemas/Credential.ID"
+          },
           "content": {
             "type": "array",
             "items": {
@@ -29109,6 +29112,9 @@
           },
           "model": {
             "$ref": "#/components/schemas/Model.Ref"
+          },
+          "credentialID": {
+            "$ref": "#/components/schemas/Credential.ID"
           },
           "native": {
             "$ref": "#/components/schemas/Session.Message.Native"
@@ -33804,6 +33810,9 @@
               "model": {
                 "$ref": "#/components/schemas/Model.Ref"
               },
+              "credentialID": {
+                "$ref": "#/components/schemas/Credential.ID"
+              },
               "native": {
                 "$ref": "#/components/schemas/Session.Message.Native"
               },
@@ -35818,6 +35827,9 @@
               },
               "model": {
                 "$ref": "#/components/schemas/Model.Ref"
+              },
+              "credentialID": {
+                "$ref": "#/components/schemas/Credential.ID"
               },
               "snapshot": {
                 "$ref": "#/components/schemas/Snapshot.ID"
