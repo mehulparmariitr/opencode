@@ -50,6 +50,11 @@ const toolDefinitionFields = {
   freeform: Schema.optional(Freeform),
   cache: Schema.optional(CacheHint),
   native: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  /**
+   * The tool may answer after the model moves on: a `running` result first, the final one in a later message.
+   * Honored only on models with `capabilities.tools.async`; elsewhere it is an ordinary tool.
+   */
+  async: Schema.optional(Schema.Boolean),
 }
 
 export type ToolDefinitionInput = Schema.Struct.Type<typeof toolDefinitionFields>

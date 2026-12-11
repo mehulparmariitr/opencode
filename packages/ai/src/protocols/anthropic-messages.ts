@@ -167,6 +167,7 @@ type AnthropicToolResultBlock = {
     | string
     | ReadonlyArray<AnthropicTextBlock | AnthropicImageBlock | AnthropicDocumentBlock | AnthropicVideoBlock>
   readonly is_error?: boolean
+  readonly status?: "running"
   readonly cache_control?: AnthropicCacheControl
 }
 
@@ -203,6 +204,9 @@ type AnthropicTool = {
   readonly input_schema: JsonObject
   readonly cache_control?: AnthropicCacheControl
 }
+
+// Claude calls it when it has nothing to do but wait for a running call; it is answered like any client tool.
+const WAIT_TOOL = { type: "wait_20261101", name: "wait" } as const
 
 type AnthropicMessage =
   | { readonly role: "user"; readonly content: ReadonlyArray<AnthropicUserBlock> }
@@ -318,7 +322,7 @@ export type AnthropicMessagesBody = {
   readonly model: string
   readonly system?: ReadonlyArray<AnthropicTextBlock>
   readonly messages: ReadonlyArray<AnthropicMessage>
-  readonly tools?: ReadonlyArray<AnthropicTool>
+  readonly tools?: ReadonlyArray<AnthropicTool | typeof WAIT_TOOL>
   readonly tool_choice?:
     | { readonly type: "auto" | "any" | "none"; readonly disable_parallel_tool_use?: boolean }
     | { readonly type: "tool"; readonly name: string; readonly disable_parallel_tool_use?: boolean }
@@ -870,7 +874,10 @@ const lowerMessages = Effect.fnUntraced(function* (request: LLMRequest, breakpoi
         type: "tool_result",
         tool_use_id: scrubToolCallID(part.id),
         content: yield* lowerToolResultContent(part, request),
-        is_error: part.result.type === "error" ? true : undefined,
+        // `status` and `is_error` can't be sent together.
+        ...(part.running
+          ? { status: "running" as const }
+          : { is_error: part.result.type === "error" ? true : undefined }),
         cache_control: cacheControl(breakpoints, part.cache),
       })
     }
@@ -935,6 +942,22 @@ const fitThinking = (thinking: AnthropicThinking | undefined, maxTokens: number)
       }
     : thinking
 
+// Async tools need the wait tool from the first request on, so the prompt cache holds, and in every request whose
+// history has a running result. `applyAsyncTools` drops `async` and running results on models without async tools.
+const waitTool = (request: LLMRequest) => {
+  const added = request.messages.flatMap((message) => toolsUpdate(message)?.add ?? [])
+  const declared = ProviderShared.flattenTools([...request.tools, ...added])
+  const running = request.messages.some(
+    (message) => message.role === "tool" && message.content.some((part) => part.running),
+  )
+  if (!running && !declared.some((tool) => tool.async)) return Effect.succeed([])
+  if (declared.some((tool) => tool.name === WAIT_TOOL.name))
+    return invalid(
+      `A tool named "${WAIT_TOOL.name}" conflicts with the wait tool Anthropic Messages declares for async tools`,
+    )
+  return Effect.succeed([WAIT_TOOL])
+}
+
 const fromRequest = Effect.fn("AnthropicMessages.fromRequest")(function* (
   request: LLMRequest,
 ): Effect.fn.Return<AnthropicMessagesBody, AIError> {
@@ -948,7 +971,9 @@ const fromRequest = Effect.fn("AnthropicMessages.fromRequest")(function* (
   // over-mark we keep their tool hints and shed the message-tail ones first.
   const breakpoints = Cache.newBreakpoints(ANTHROPIC_BREAKPOINT_CAP)
   const definitions = ProviderShared.flattenTools(updates.request.tools)
-  const tools = definitions.length === 0 ? undefined : definitions.map((tool) => lowerTool(breakpoints, tool))
+  const wait = yield* waitTool(updates.request)
+  const lowered = [...definitions.map((tool) => lowerTool(breakpoints, tool)), ...wait]
+  const tools = lowered.length === 0 ? undefined : lowered
   // Anthropic rejects tool_choice when no tool is declared; "none" is only meaningful with tools present.
   const declared = tools !== undefined || addsTools(request)
   const toolChoice = !declared || !request.toolChoice ? undefined : lowerToolChoice(request.toolChoice)
@@ -1505,6 +1530,7 @@ export const protocol = Protocol.make({
   },
   supportsEffortUpdates,
   toolUpdates,
+  asyncTools: true,
 })
 
 export const transport = <

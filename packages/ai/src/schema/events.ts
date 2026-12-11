@@ -263,6 +263,8 @@ export const ToolResult = Schema.Struct({
   name: Schema.String,
   namespace: Schema.optional(Schema.String),
   result: ToolResultValue,
+  /** Not the final result; see `ToolResultPart.running`. */
+  running: Schema.optional(Schema.Literal(true)),
   providerExecuted: Schema.optional(Schema.Boolean),
   native: Schema.optional(NativeMetadata),
 }).annotate({ identifier: "AI.Event.ToolResult" })

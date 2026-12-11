@@ -181,6 +181,31 @@ to JSON, so an unsupported model returns the provider's error. Calls, tool input
 use the `{ code }` object, and past calls replay the way the tool is declared in the current request, so the same
 history works with or without `freeform`.
 
+### Async tools
+
+A tool with `async: true` may answer after the model moves on. On a model whose `capabilities.tools.async` is set,
+`loop` doesn't wait for it: a call still working once the step's other calls are done gets a result with
+`running: true`, the model keeps working, and the
+final result goes in a later step as a second `tool-result` with the same `id`. When a step has nothing else to
+answer, the loop waits for a running call to finish, and the terminal `finish` comes only once none are running. Calls
+still running when the loop ends (through `until` or interruption) are interrupted.
+
+```ts
+const run_tests = tool({
+  name: "run_tests",
+  description: "Run the test suite.",
+  input: Schema.Struct({}),
+  async: true,
+  execute: () => runTests(),
+})
+```
+
+OpenAI Responses sends `async: true` on the tool and on replayed calls, and leaves a running call unanswered until its
+final result. Anthropic Messages declares its `wait` tool (`wait_20261101`) from the first request and sends running
+results with `status: "running"`; `loop` answers the model's `wait` calls itself, so don't name a tool `wait`. Other
+protocols and models send async tools as ordinary ones, and history folds each call's final result into its running
+result's place, so a model switch mid-session keeps the history valid. To drive steps yourself with `stream`, answer a
+call with `Message.tool({ id, name, result, running: true })` and append the final result to a later request.
 ### Structured output
 
 Pass `schema` to `object`, `generate`, `stream` or `loop`. The model must answer through a hidden tool call, decoded

@@ -13,7 +13,15 @@ const isToolResultValue = Schema.is(ToolResultValue)
 
 export interface DispatchResult {
   readonly result: ToolResultValueType
+  /** The call is still running; its final result comes later. */
+  readonly running?: true
   readonly events: ReadonlyArray<StreamEvent>
+}
+
+/** The tool a call names, by its path when namespaced. */
+export const toolOf = (tools: ReadonlyArray<AnyTool>, call: ToolCallPart) => {
+  const name = call.namespace === undefined ? call.name : `${call.namespace}.${call.name}`
+  return tools.find((item) => item.name === name)
 }
 
 /**
@@ -23,7 +31,7 @@ export interface DispatchResult {
  */
 export const dispatch = (tools: ReadonlyArray<AnyTool>, call: ToolCallPart): Effect.Effect<DispatchResult, AIError> => {
   const name = call.namespace === undefined ? call.name : `${call.namespace}.${call.name}`
-  const tool = tools.find((item) => item.name === name)
+  const tool = toolOf(tools, call)
   if (!tool)
     return Effect.succeed(
       result(call, {
@@ -89,14 +97,17 @@ const decodeAndExecute = (tool: AnyTool, execute: ToolExecute<any, any>, call: T
   )
 }
 
-const result = (call: ToolCallPart, value: ToolResultValueType): DispatchResult => ({
+/** Answer a call with `value`, which is not its final result when `running`. */
+export const result = (call: ToolCallPart, value: ToolResultValueType, running?: true): DispatchResult => ({
   result: value,
+  ...(running ? { running } : {}),
   events: [
     StreamEvent.toolResult({
       id: call.id,
       name: call.name,
       namespace: call.namespace,
       result: value,
+      ...(running ? { running } : {}),
       native: call.native,
     }),
   ],

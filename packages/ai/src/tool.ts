@@ -125,6 +125,8 @@ export interface Tool<
   readonly execute?: Execute
   readonly toModelOutput?: ToolToModelOutput<Input, Success>
   readonly freeform?: Freeform
+  /** See `ToolDefinition.async`. */
+  readonly async?: boolean
 }
 
 /** A tool from `@opencode/ai`: its `execute` returns a value or a Promise. */
@@ -178,6 +180,11 @@ export type ToolOptions<
   readonly description: string
   readonly input: Input
   readonly freeform?: FreeformOption<Input>
+  /**
+   * The tool may answer after the model moves on, on models with `capabilities.tools.async`. `ai.loop` doesn't wait for
+   * it: the model gets a `running` result and the final one in a later step.
+   */
+  readonly async?: boolean
   readonly execute?: Execute
   readonly toModelOutput?: ToolToModelOutput<Input, Success>
 } & { readonly output?: Input extends ToolOutputSchema ? Success : JsonSchema.JsonSchema }
@@ -247,6 +254,7 @@ export function build(
     execute: config.execute,
     toModelOutput: config.toModelOutput,
     freeform: config.freeform,
+    async: config.async,
   }
   if (config.execute !== undefined && execute !== undefined && execute !== config.execute)
     executors.set(config.execute, execute)
@@ -320,6 +328,7 @@ const compile = (tool: Omit<Tool, "execute">): CompiledTool => {
         inputSchema: input,
         outputSchema,
         freeform: tool.freeform,
+        async: tool.async,
       }),
     }
   return {
@@ -338,6 +347,7 @@ const compile = (tool: Omit<Tool, "execute">): CompiledTool => {
         : standardJsonSchema(tool.name, "input", input),
       outputSchema,
       freeform: tool.freeform,
+      async: tool.async,
     }),
   }
 }

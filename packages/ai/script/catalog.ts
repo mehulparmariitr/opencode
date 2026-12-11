@@ -69,7 +69,12 @@ function capabilities(model: Json, api: Json) {
   const reasoning = model.reasoning
   const cache = model.cache
   return defined({
-    tools: defined({ ...model.tools, ...api.tools, updates: nonEmpty(api.tools?.updates ?? model.tools?.updates) }),
+    tools: defined({
+      ...model.tools,
+      ...api.tools,
+      updates: nonEmpty(api.tools?.updates ?? model.tools?.updates),
+      async: yes(api.tools?.async ?? model.tools?.async),
+    }),
     reasoning: defined({
       ...reasoning,
       updates: yes(api.effort_updates ?? model.effort_updates),

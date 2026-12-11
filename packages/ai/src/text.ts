@@ -1,4 +1,4 @@
-import { Effect, JsonSchema, Schema, Stream } from "effect"
+import { Effect, Fiber, JsonSchema, Schema, Scope, Stream } from "effect"
 import type { StandardSchemaV1 } from "effect/StandardSchema"
 import { tryRequest } from "./media-model.js"
 import { AI } from "./ai.js"
@@ -32,6 +32,7 @@ import {
   type NativeOptionsOf,
   type GenerationOptionsFields,
   type LLMRequest,
+  type ToolCallPart,
   type ToolEntryInput,
   withPartial,
   TextPart,
@@ -48,8 +49,9 @@ import {
   type Tool,
   type ToolSchema,
 } from "./tool.js"
-import { runTools } from "./tool-runtime.js"
+import { dispatch, result, runTools, toolOf, type DispatchResult, type PendingCall } from "./tool-runtime.js"
 import { addUsage, nextRequest, pendingCalls, stepAssistant } from "./loop.js"
+import { asyncToolsEnabled } from "./async-tools.js"
 import { foldTools } from "./tool-updates.js"
 
 /** Input accepted by `ai.request`, `ai.generate`, `ai.stream` and `ai.compact`. An `LLMRequest` is also a valid input. */
@@ -283,17 +285,26 @@ export function loop<
 export function loop(input: LLMLoopInput & { readonly schema?: OutputSchema }, options?: StreamOptions) {
   const { tools, until, ...rest } = input
   return Stream.unwrap(
-    prepare({ ...rest, tools }).pipe(
-      // Untyped callers may omit `tools`.
-      Effect.map(({ request, output }) =>
-        driveLoop(
-          { tools: runnableTools(tools ?? [], input.messages ?? []), until, output, options },
-          request,
-          [],
-          undefined,
-        ),
-      ),
-    ),
+    Effect.gen(function* () {
+      const prepared = yield* prepare({ ...rest, tools })
+      // Async calls run in the loop's scope, so they end with it.
+      const scope = yield* Effect.scope
+      return driveLoop(
+        {
+          // Untyped callers may omit `tools`.
+          tools: runnableTools(tools ?? [], input.messages ?? []),
+          until,
+          output: prepared.output,
+          options,
+          asyncTools: asyncToolsEnabled(prepared.request),
+          running: new Map(),
+          scope,
+        },
+        prepared.request,
+        [],
+        undefined,
+      )
+    }),
   )
 }
 
@@ -391,6 +402,11 @@ interface LoopContext {
   readonly until: LLMLoopInput["until"]
   readonly output: Tool | undefined
   readonly options: StreamOptions | undefined
+  /** Whether the route takes async tools, so async calls run without holding up the next step. */
+  readonly asyncTools: boolean
+  /** Async calls answered with a `running` result whose final result hasn't been sent yet. */
+  readonly running: Map<string, { readonly call: ToolCallPart; readonly fiber: Fiber.Fiber<DispatchResult, AIError> }>
+  readonly scope: Scope.Scope
 }
 
 const driveLoop = (
@@ -419,16 +435,16 @@ const driveLoop = (
           ),
         ),
       )
-    if (calls.length === 0 || context.until?.({ steps: done }))
+    if ((calls.length === 0 && context.running.size === 0) || context.until?.({ steps: done }))
       return Stream.fromEffect(finishStep(step, total, calls.length === 0 ? context.output : undefined))
     return Stream.unwrap(
-      runTools(context.tools, calls).pipe(
-        Effect.map((results) =>
-          Stream.fromIterable(results.flatMap((result) => result.events)).pipe(
+      answerCalls(context, calls).pipe(
+        Effect.map((answered) =>
+          Stream.fromIterable(answered.results.flatMap((result) => result.events)).pipe(
             Stream.concat(
               driveLoop(
                 context,
-                nextRequest(request, step.response, calls, results, context.output !== undefined),
+                nextRequest(request, step.response, answered.calls, answered.results, context.output !== undefined),
                 done,
                 total,
               ),
@@ -438,6 +454,56 @@ const driveLoop = (
       ),
     )
   })
+
+const WAIT_TOOL = "wait"
+
+/**
+ * Answer a step's calls. An async call that hasn't finished once the others have gets a `running` result and keeps
+ * running. A step with nothing else to answer (no calls, or only the protocol's `wait` call) waits for a running call
+ * to finish. Every running call that has finished is answered after the step's own calls, as a late result.
+ */
+const answerCalls = Effect.fnUntraced(function* (context: LoopContext, calls: ReadonlyArray<PendingCall>) {
+  const runnable = (item: PendingCall) => context.asyncTools && item.error === undefined && item.result === undefined
+  const waits = calls.filter(
+    (item) => runnable(item) && item.call.name === WAIT_TOOL && !toolOf(context.tools, item.call),
+  )
+  const started = calls.filter((item) => runnable(item) && toolOf(context.tools, item.call)?.async === true)
+  const fibers = yield* Effect.forEach(started, (item) =>
+    Effect.forkIn(dispatch(context.tools, item.call), context.scope),
+  )
+  const sync = calls.filter((item) => !waits.includes(item) && !started.includes(item))
+  const results = yield* runTools(context.tools, sync)
+  if (sync.length === 0 && started.length === 0 && context.running.size > 0)
+    yield* Effect.raceAll([...context.running.values()].map((item) => Fiber.await(item.fiber)))
+  const late = yield* Effect.forEach(
+    [...context.running.values()].filter((item) => item.fiber.pollUnsafe() !== undefined),
+    (item) => {
+      context.running.delete(item.call.id)
+      return Fiber.join(item.fiber).pipe(Effect.map((result) => ({ call: item.call, result })))
+    },
+  )
+  const answers = yield* Effect.forEach(calls, (item) => {
+    if (sync.includes(item)) return Effect.succeed(results[sync.indexOf(item)])
+    if (waits.includes(item))
+      return Effect.succeed(result(item.call, { type: "text", value: waitAnswer(late.length, context.running.size) }))
+    const fiber = fibers[started.indexOf(item)]
+    if (fiber.pollUnsafe() !== undefined) return Fiber.join(fiber)
+    context.running.set(item.call.id, { call: item.call, fiber })
+    return Effect.succeed(
+      result(item.call, { type: "text", value: "Started. The result will arrive in a later message." }, true),
+    )
+  })
+  return {
+    calls: [...calls, ...late.map((item) => ({ call: item.call }))],
+    results: [...answers, ...late.map((item) => item.result)],
+  }
+})
+
+const waitAnswer = (late: number, running: number) => {
+  if (late > 0) return "A result arrived."
+  if (running === 0) return "No call is running."
+  return "No news yet."
+}
 
 const OBJECT_TOOL = "generate_object"
 

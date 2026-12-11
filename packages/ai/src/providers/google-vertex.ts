@@ -161,6 +161,7 @@ const messages = {
     stream: AnthropicMessages.protocol.stream,
     supportsEffortUpdates: AnthropicMessages.protocol.supportsEffortUpdates,
     toolUpdates: AnthropicMessages.protocol.toolUpdates,
+    asyncTools: AnthropicMessages.protocol.asyncTools,
   }),
   path: ({ request }: { readonly request: LLMRequest }) => `/${request.model.id}:streamRawPredict`,
   transport: AnthropicMessages.transport<
