@@ -23,7 +23,7 @@ import { reportedCode } from "../utils/provider-codes.js"
 import type { Media } from "../media.js"
 import { JsonObject, lenient, optionalNull, optionalNullish, ProviderShared, withUntypedFrames } from "./shared.js"
 import { classifyProviderFailure } from "../provider-error.js"
-import { asyncToolsEnabled } from "../async-tools.js"
+import { asyncToolsEnabled, runningCalls } from "../async-tools.js"
 import { effortUpdate, resolveEffortUpdates } from "../effort-updates.js"
 import { toolsUpdate } from "../tool-updates.js"
 import { OpenResponsesOptions } from "./utils/open-responses-options.js"
@@ -624,11 +624,8 @@ export const lowerMessages = Effect.fnUntraced(function* (request: LLMRequest, a
   const custom = OpenAIFreeform.tools(request)
   const pendingCommentaryRejected = rejectsPendingCommentary(request)
   const asyncTools = asyncToolsEnabled(request)
-  const running = new Set(
-    request.messages.flatMap((message) =>
-      message.role === "tool" ? message.content.flatMap((part) => (part.running ? [part.id] : [])) : [],
-    ),
-  )
+  const running = runningCalls(request.messages)
+  const asyncCall = (part: ToolCallPart) => asyncTools && (part.native?.[key]?.async === true || running.has(part.id))
   const customTool = (part: ToolCallPart | ToolResultPart) =>
     part.namespace === undefined ? custom.get(part.name) : undefined
 
@@ -731,14 +728,7 @@ export const lowerMessages = Effect.fnUntraced(function* (request: LLMRequest, a
         if (part.type === "tool-call") {
           flushText()
           if (part.providerExecuted === true) continue
-          input.push(
-            lowerToolCall(
-              part,
-              key,
-              customTool(part),
-              asyncTools && (part.native?.[key]?.async === true || running.has(part.id)),
-            ),
-          )
+          input.push(lowerToolCall(part, key, customTool(part), asyncCall(part)))
           calledTool = true
           continue
         }

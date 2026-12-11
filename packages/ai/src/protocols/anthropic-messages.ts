@@ -27,6 +27,7 @@ import {
 } from "../schema/index.js"
 import { JsonObject, knownString, optionalNull, ProviderShared, withUntypedFrames } from "./shared.js"
 import { classifyProviderFailure } from "../provider-error.js"
+import { declaredTools, runningCalls } from "../async-tools.js"
 import { effortUpdate, resolveEffortUpdates } from "../effort-updates.js"
 import { addsTools, toolsUpdate, type ToolUpdateEncoding } from "../tool-updates.js"
 import * as Cache from "./utils/cache.js"
@@ -945,12 +946,8 @@ const fitThinking = (thinking: AnthropicThinking | undefined, maxTokens: number)
 // Async tools need the wait tool from the first request on, so the prompt cache holds, and in every request whose
 // history has a running result. `applyAsyncTools` drops `async` and running results on models without async tools.
 const waitTool = (request: LLMRequest) => {
-  const added = request.messages.flatMap((message) => toolsUpdate(message)?.add ?? [])
-  const declared = ProviderShared.flattenTools([...request.tools, ...added])
-  const running = request.messages.some(
-    (message) => message.role === "tool" && message.content.some((part) => part.running),
-  )
-  if (!running && !declared.some((tool) => tool.async)) return Effect.succeed([])
+  const declared = ProviderShared.flattenTools(declaredTools(request))
+  if (runningCalls(request.messages).size === 0 && !declared.some((tool) => tool.async)) return Effect.succeed([])
   if (declared.some((tool) => tool.name === WAIT_TOOL.name))
     return invalid(
       `A tool named "${WAIT_TOOL.name}" conflicts with the wait tool Anthropic Messages declares for async tools`,

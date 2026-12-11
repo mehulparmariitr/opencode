@@ -180,10 +180,7 @@ export type ToolOptions<
   readonly description: string
   readonly input: Input
   readonly freeform?: FreeformOption<Input>
-  /**
-   * The tool may answer after the model moves on, on models with `capabilities.tools.async`. `ai.loop` doesn't wait for
-   * it: the model gets a `running` result and the final one in a later step.
-   */
+  /** See `ToolDefinition.async`. `ai.loop` doesn't wait for an async call. */
   readonly async?: boolean
   readonly execute?: Execute
   readonly toModelOutput?: ToolToModelOutput<Input, Success>

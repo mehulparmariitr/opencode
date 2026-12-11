@@ -185,10 +185,10 @@ history works with or without `freeform`.
 
 A tool with `async: true` may answer after the model moves on. On a model whose `capabilities.tools.async` is set,
 `loop` doesn't wait for it: a call still working once the step's other calls are done gets a result with
-`running: true`, the model keeps working, and the
-final result goes in a later step as a second `tool-result` with the same `id`. When a step has nothing else to
-answer, the loop waits for a running call to finish, and the terminal `finish` comes only once none are running. Calls
-still running when the loop ends (through `until` or interruption) are interrupted.
+`running: true`, the model keeps working, and the final result goes in a later step as a second `tool-result` with the
+same `id`. When a step has nothing else to answer, the loop waits for a running call to finish, and the terminal
+`finish` comes only once none are running. Calls still running when the loop ends (through `until` or interruption)
+are interrupted.
 
 ```ts
 const run_tests = tool({

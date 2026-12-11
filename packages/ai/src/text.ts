@@ -455,18 +455,14 @@ const driveLoop = (
     )
   })
 
-const WAIT_TOOL = "wait"
-
 /**
  * Answer a step's calls. An async call that hasn't finished once the others have gets a `running` result and keeps
  * running. A step with nothing else to answer (no calls, or only the protocol's `wait` call) waits for a running call
  * to finish. Every running call that has finished is answered after the step's own calls, as a late result.
  */
 const answerCalls = Effect.fnUntraced(function* (context: LoopContext, calls: ReadonlyArray<PendingCall>) {
-  const runnable = (item: PendingCall) => context.asyncTools && item.error === undefined && item.result === undefined
-  const waits = calls.filter(
-    (item) => runnable(item) && item.call.name === WAIT_TOOL && !toolOf(context.tools, item.call),
-  )
+  const runnable = (item: PendingCall) => context.asyncTools && item.error === undefined
+  const waits = calls.filter((item) => runnable(item) && item.call.name === "wait" && !toolOf(context.tools, item.call))
   const started = calls.filter((item) => runnable(item) && toolOf(context.tools, item.call)?.async === true)
   const fibers = yield* Effect.forEach(started, (item) =>
     Effect.forkIn(dispatch(context.tools, item.call), context.scope),
@@ -485,7 +481,13 @@ const answerCalls = Effect.fnUntraced(function* (context: LoopContext, calls: Re
   const answers = yield* Effect.forEach(calls, (item) => {
     if (sync.includes(item)) return Effect.succeed(results[sync.indexOf(item)])
     if (waits.includes(item))
-      return Effect.succeed(result(item.call, { type: "text", value: waitAnswer(late.length, context.running.size) }))
+      return Effect.succeed(
+        result(item.call, {
+          type: "text",
+          value:
+            late.length > 0 ? "A result arrived." : context.running.size === 0 ? "No call is running." : "No news yet.",
+        }),
+      )
     const fiber = fibers[started.indexOf(item)]
     if (fiber.pollUnsafe() !== undefined) return Fiber.join(fiber)
     context.running.set(item.call.id, { call: item.call, fiber })
@@ -498,12 +500,6 @@ const answerCalls = Effect.fnUntraced(function* (context: LoopContext, calls: Re
     results: [...answers, ...late.map((item) => item.result)],
   }
 })
-
-const waitAnswer = (late: number, running: number) => {
-  if (late > 0) return "A result arrived."
-  if (running === 0) return "No call is running."
-  return "No news yet."
-}
 
 const OBJECT_TOOL = "generate_object"
 

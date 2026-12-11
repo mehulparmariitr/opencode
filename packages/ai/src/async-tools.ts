@@ -1,4 +1,5 @@
 import { httpApi } from "./api-internal.js"
+import { toolsUpdate } from "./tool-updates.js"
 // An async call gets a `running` result where an ordinary call's result would be, and its final result in a later
 // tool message. A route whose protocol and model both take that sends it as is. Every other route gets the history an
 // ordinary call would have left, so switching models mid-session keeps the history valid.
@@ -20,11 +21,8 @@ export const asyncToolsEnabled = (request: LLMRequest) =>
 /** The request as its route sends it: unchanged where async tools are enabled, folded into ordinary calls elsewhere. */
 export const applyAsyncTools = (request: LLMRequest): LLMRequest => {
   if (asyncToolsEnabled(request)) return request
-  const markers = request.messages.some(
-    (message) => message.role === "system" && message.tools !== undefined && hasAsync(message.tools.add),
-  )
   const messages = foldResults(request.messages)
-  if (!markers && messages === request.messages && !hasAsync(request.tools)) return request
+  if (messages === request.messages && !hasAsync(declaredTools(request))) return request
   return {
     ...request,
     tools: ordinary(request.tools),
@@ -35,6 +33,20 @@ export const applyAsyncTools = (request: LLMRequest): LLMRequest => {
     ),
   }
 }
+
+/** The request's tools and those its `Message.tools` markers add. */
+export const declaredTools = (request: LLMRequest) => [
+  ...request.tools,
+  ...request.messages.flatMap((message) => toolsUpdate(message)?.add ?? []),
+]
+
+/** The ids of calls with a running result in the history. */
+export const runningCalls = (messages: ReadonlyArray<Message>) =>
+  new Set(
+    messages.flatMap((message) =>
+      message.role === "tool" ? message.content.flatMap((part) => (part.running ? [part.id] : [])) : [],
+    ),
+  )
 
 // A running call's final result takes its first running result's place, and later results for it are dropped. A call
 // still running keeps its running result as an ordinary one.
