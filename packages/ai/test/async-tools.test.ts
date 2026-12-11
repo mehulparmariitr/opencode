@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test"
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
-import { ai, LanguageModel, Message, StreamEvent, TextPart, tool, ToolCallPart } from "../src/effect.js"
+import { ai, Message, StreamEvent, TextPart, tool, ToolCallPart } from "../src/effect.js"
 import { AnthropicMessages } from "../src/protocols/anthropic-messages.js"
 import * as OpenAIResponses from "../src/protocols/openai-responses.js"
 import { Auth } from "../src/route/auth.js"
@@ -9,6 +9,7 @@ import { TestLLM } from "../src/testing.js"
 import { normalizeToolHistory } from "../src/tool-history.js"
 import { it, testEffect } from "./lib/effect.js"
 import { fixedResponse } from "./lib/http.js"
+import { languageModel } from "./lib/model.js"
 import { generateResponse } from "./lib/response.js"
 import { sseEvents } from "./lib/sse.js"
 
@@ -17,7 +18,7 @@ const wire = (body: unknown) => JSON.parse(JSON.stringify(body))
 
 // Wire data from the live probes in the async tools research (gpt-6-luna and claude-haiku-5-5, 2026-12-10).
 const openai = (async: boolean) =>
-  LanguageModel.make({
+  languageModel({
     id: async ? "gpt-6-luna" : "gpt-5.6",
     provider: "openai",
     api: OpenAIResponses.api.with({
@@ -30,7 +31,7 @@ const openai = (async: boolean) =>
   })
 
 const anthropic = (async: boolean) =>
-  LanguageModel.make({
+  languageModel({
     id: async ? "claude-haiku-5-5" : "claude-sonnet-4-6",
     provider: "anthropic",
     api: AnthropicMessages.api.with({

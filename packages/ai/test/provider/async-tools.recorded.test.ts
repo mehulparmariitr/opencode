@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test"
 import { Deferred, Effect, Schema, Stream } from "effect"
-import { AI, ai, LanguageModel, Message, tool, type LLMRequest, type ToolCallPart } from "../../src/effect.js"
+import { AI, ai, type LanguageModel, Message, tool, type LLMRequest, type ToolCallPart } from "../../src/effect.js"
 import * as Anthropic from "../../src/providers/anthropic.js"
 import * as OpenAI from "../../src/providers/openai.js"
 import { compileRequest } from "../../src/route/client.js"
@@ -8,10 +8,10 @@ import { recordedTests } from "../recorded-test.js"
 
 // Live async tool calls through the package: OpenAI Responses (GPT-6 Luna) and Anthropic Messages (Sonnet 5.5) take
 // them, GPT-5.6 and Opus 4.7 don't. The bundled catalog doesn't carry `tools.async` yet, so the async models set it.
-const withAsync = (model: LanguageModel) =>
-  LanguageModel.update(model, {
-    capabilities: { ...model.capabilities, tools: { ...model.capabilities?.tools, async: true } },
-  })
+const withAsync = <Model extends LanguageModel>(model: Model): Model => ({
+  ...model,
+  capabilities: { ...model.capabilities, tools: { ...model.capabilities?.tools, async: true } },
+})
 const openai = OpenAI.openai({ apiKey: process.env.OPENAI_API_KEY ?? "fixture" })
 const anthropic = Anthropic.anthropic({ apiKey: process.env.ANTHROPIC_API_KEY ?? "fixture" })
 
