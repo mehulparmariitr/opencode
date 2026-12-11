@@ -4,6 +4,7 @@ import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { ai, LanguageModel, type DecisionModel, type ImageModel, type VideoModel, AIError } from "@opencode/ai/effect"
 import { Context, Effect, Layer, Schema, Struct } from "effect"
 import { AISDK } from "./aisdk.js"
+import { AISDKNative } from "./aisdk-native.js"
 import { Credential } from "./credential.js"
 import { Identity } from "./identity.js"
 import { Integration } from "./integration.js"
@@ -249,6 +250,8 @@ const resolveCatalogModel = Effect.fn("ModelResolver.resolveCatalogModel")(funct
       const base = resolved.compatibility
         ? capabilities(built.capabilities, resolved.compatibility)
         : built.capabilities
+      // An API from `Api.make` reads `native` itself, so its options keep the names they were given.
+      const typed = built.api.nativeKeys
       return LanguageModel.update(built, {
         provider: resolved.canonical ?? resolved.providerID,
         // The catalog's freeform formats decide whether the AI package sends a tool as raw text, and with which grammar.
@@ -263,6 +266,10 @@ const resolveCatalogModel = Effect.fn("ModelResolver.resolveCatalogModel")(funct
         // Timeouts and body encoding are transport policy, so they land on the model's options instead of package settings.
         options: {
           ...built.options,
+          native:
+            typed === undefined || built.options?.native === undefined
+              ? built.options?.native
+              : AISDKNative.nativeOptions(built.options.native, typed),
           http: {
             ...built.options?.http,
             timeout: { total: timeouts.timeout, headers: timeouts.headerTimeout, chunk: timeouts.chunkTimeout },
@@ -340,10 +347,6 @@ const defaultEncoding = (
     : undefined
 }
 
-// AI SDK settings no native package reads. Core applies `extraBody` and `includeUsage` below; the rest configured the
-// AI SDK provider or call, and a package that forwards unknown options (OpenRouter) would send them in the body.
-const AISDK_KEYS = ["extraBody", "includeUsage", "name", "strictJsonSchema", "supportsStructuredOutputs"] as const
-
 // Connection settings a provider's plugin sets or reads for the whole provider, which only its own package paths take.
 // Its models on other packages (Azure's Claude models on anthropic-compatible) would send them as provider options.
 const CONNECTION_SETTINGS: Record<string, { package: string; keys: ReadonlyArray<string> }> = {
@@ -376,7 +379,7 @@ const loadCatalogPackage = Effect.fn("ModelResolver.loadCatalogPackage")(functio
   )
   const settings = {
     ...Struct.omit(mapped, [
-      ...AISDK_KEYS,
+      ...AISDKNative.sdkSettings,
       ...foreignConnectionKeys(resolved, specifier),
       ...(credential ? ["accessToken", "apiKey", "authToken"] : []),
     ]),
